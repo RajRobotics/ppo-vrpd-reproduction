@@ -93,6 +93,11 @@ if __name__ == "__main__":
     for step_i in range(100000):
         action, _ = model.predict(obs, deterministic=True)
         obs, reward, done, info = vec_env.step(action)
+
+        if info[0].get("gate_passed"):
+            race_time = step_i * raw_env.dt
+            print(f"GATE PASSED at t={race_time:.2f}s (step {step_i})")
+
         if done[0]:
             print("EPISODE ENDED AT STEP", step_i, "info:", info)
             break

@@ -71,7 +71,7 @@ class Gate:
 
 
 class Environment:
-    def __init__(self, randomize=False, randomization_cfg=None, init_state=None):
+    def __init__(self, randomize=True, randomization_cfg=None, init_state=None):
         self.gates = [
             Gate(center=[-0.8, -0.8, 0.5], yaw_deg=135),
             Gate(center=[9, 6, 0.5], yaw_deg=0),
