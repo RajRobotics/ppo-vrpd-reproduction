@@ -3,12 +3,27 @@ from dynamics import QuadrotorDynamics
 from domain_randomization import RandomizationConfig, sample_dynamics_params
 
 class Gate:
-    def __init__(self, center, yaw_deg, width=1.0, height=1.0):
+    def __init__(self, center, yaw_deg,roll_deg , width=1.0, height=1.0):
         self.center = np.array(center, dtype=float)
         self.yaw = np.radians(yaw_deg)
+        self.roll = np.radians(roll_deg)
         self.width = width
         self.height = height
 
+    def get_rotation_matrix(self):
+        cy, sy = np.cos(self.yaw), np.sin(self.yaw)
+        Rz = np.array([
+            [cy, -sy, 0],
+            [sy,  cy, 0],
+            [0,    0, 1],
+        ])
+        cr, sr = np.cos(self.roll), np.sin(self.roll)
+        Rx = np.array([
+            [1,   0,    0],
+            [0,  cr,  -sr],
+            [0,  sr,   cr],
+        ])
+        return Rz @ Rx
     def get_corners(self):
         w, h = self.width / 2, self.height / 2
         local_corners = np.array([
@@ -19,20 +34,12 @@ class Gate:
             [0, -w, -h],
         ])
         c, s = np.cos(self.yaw), np.sin(self.yaw)
-        R = np.array([
-            [c, -s, 0],
-            [s,  c, 0],
-            [0,  0, 1],
-        ])
+        R = self.get_rotation_matrix()
         return local_corners @ R.T + self.center
 
     def to_local(self, point_world):
         c, s = np.cos(self.yaw), np.sin(self.yaw)
-        R = np.array([
-            [c, -s, 0],
-            [s,  c, 0],
-            [0,  0, 1],
-        ])
+        R = self.get_rotation_matrix()
         relative = point_world - self.center
         return R.T @ relative
 
@@ -73,13 +80,13 @@ class Gate:
 class Environment:
     def __init__(self, randomize=True, randomization_cfg=None, init_state=None):
         self.gates = [
-            Gate(center=[-0.8, -0.8, 0.5], yaw_deg=135),
-            Gate(center=[9, 6, 0.5], yaw_deg=0),
-            Gate(center=[8, -4, 0.5], yaw_deg=45),
-            Gate(center=[-4.8, -6, 1.5], yaw_deg=0),
-            Gate(center=[-4.8, -6, 0.5], yaw_deg=0),
-            Gate(center=[3.5, -1, 0.5], yaw_deg=100),
-            Gate(center=[-2, 7, 0.5], yaw_deg=45),
+            Gate(center=[-0.8, -0.8, 0.5], yaw_deg=135, roll_deg=15.0),
+            Gate(center=[9, 6, 0.5], yaw_deg=0, roll_deg=25.0),
+            Gate(center=[8, -4, 0.5], yaw_deg=45, roll_deg=35.0),
+            Gate(center=[-4.8, -6, 1.5], yaw_deg=0, roll_deg=45.0),
+            Gate(center=[-4.8, -6, 0.5], yaw_deg=0, roll_deg=35.0),
+            Gate(center=[3.5, -1, 0.5], yaw_deg=100, roll_deg=25.0),
+            Gate(center=[-2, 7, 0.5], yaw_deg=45, roll_deg=15.0),
         ]
 
         if randomize:
