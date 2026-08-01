@@ -1,0 +1,20 @@
+PS F:\Workspace\Working\360drone\tejas_cnn> py -3.12 .\test_metrics.py
+Using device: cuda
+Model loaded successfully from best_model.pt!
+Evaluating 300 test samples...
+
+==================================================
+ 🎯 FINAL TEST METRICS (Physical Mismatch)        
+==================================================
+Total Samples Tested: 300
+
+1. GATE CENTER MISMATCH (How far off is the drone's aim?)
+   Mean Center Error:   0.797 meters
+   Median Center Error: 0.660 meters
+   90th Percentile:     1.633 meters (90% of predictions are better than this)
+
+2. CORNER MISMATCH (How warped/rotated is the predicted gate?)
+   Mean Corner Error:   0.804 meters
+   Median Corner Error: 0.683 meters
+   90th Percentile:     1.588 meters
+==================================================
