@@ -1,0 +1,21 @@
+=======================================================
+ 🎯 ATTEMPT 2: TEST METRICS (Physical Mismatch)
+=======================================================
+Total Samples Tested: 500
+
+1. GATE CENTER MISMATCH
+   Mean:   0.201 m
+   Median: 0.190 m
+   P90:    0.338 m
+
+2. CORNER MISMATCH
+   Mean:   0.215 m
+   Median: 0.202 m
+   P90:    0.367 m
+
+-------------------------------------------------------
+ 📊 Comparison with Attempt 1 (depth-only, shallow CNN):
+   Attempt 1 Center Error: 0.797 m (mean), 1.633 m (P90)
+   Gate size: 1.0 m × 1.0 m
+   Target for safe passage: < 0.2 m center error
+=======================================================
