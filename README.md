@@ -1,4 +1,4 @@
-# F450 Dynamic-Control RL Policy (Option B)
+# F450 Dynamic-Control RL Policy
 
 This branch adds a 4-output dynamic-control reinforcement learning policy for a custom DJI F450 quadrotor flying through rectangular openings using stereo vision. It replaces our earlier 3-output kinematic velocity policy (`[vx, vy, vz]`) with a policy that commands body angular rates and collective thrust directly (`[p, q, r, T]`), backed by a MATLAB-verified 18-state flight dynamics model calibrated to the physical drone.
 
@@ -123,31 +123,6 @@ Evaluating `ppo_optionb_phase4_final.zip` across 100 unseen episodes per phase:
 
 In Phase 4, Option B raised gate-pass rate from `85.0%` to `92.0%`, cut collisions from `10.0%` to `5.0%` (`3` gate frame, `2` floor), and crossed roughly five times faster than the earlier `0.8 m/s` kinematic policy.
 
-## Known Issues Before Real Flight
-
-Rollout inspection and cross-checks against `fc_params.json` identified four gaps that should be addressed in a v2 retraining run before untethered indoor flight:
-
-1. **Speed exceeds the optical flow sensor limit**: With no velocity cap in the plant or reward, rollouts hit `3.41 m/s` at `1.34 m` separation and `5.17 m/s` at `3.0 m` separation. The Pixhawk has `EK3_FLOW_MAX = 2.5 rad/s`, which limits horizontal flow speed to `2.5 m/s` at `1.0 m` altitude (`3.0 m/s` at `1.2 m`).
-2. **Rigid-camera FOV loss during acceleration**: Because the `50 deg` FOV (`+-25 deg` half-angle) stereo camera is bolted to the airframe, aggressive pitch-down (up to `-43 deg` observed) swings the gate out of view. In one traced off-axis run, the gate stayed invisible for 52 of the last ~55 steps (over `1 s`). Because the policy is a stateless MLP, it coasts on velocity, attitude, and body rates alone with no memory of where the gate was last seen.
-3. **No post-gate recovery**: Episodes terminate the instant the drone crosses the gate plane, so the policy is never asked to level off or decelerate after passing through.
-4. **Rangefinder coupling and clean EKF inputs**: On the Pixhawk, `EK3_SRC1_POSZ = 2` with `EK3_RNG_I_GATE = 500`, so flying over the bottom bar of a gate frame can introduce a sudden drop in measured height that perturbs both EKF3 `vz` and optical flow scaling. Training v1 injected noise only into the camera channel, not into `vel`, `R_body`, or `rates`.
-
-Planned fixes for Option B v2:
-
-- Penalize speeds above `1.0–1.5 m/s` and tilt angles above `20–25 deg` so the drone stays inside `EK3_FLOW_MAX` and keeps the gate inside the camera FOV.
-- Require flying `0.5–1.0 m` past the gate plane with a stabilization reward before terminating.
-- Add EKF/IMU velocity and rate noise plus transient `vz` spikes near the gate plane.
-- Add short observation history (frame stacking) or switch to a recurrent policy so brief dropouts do not wipe out target state.
-
-## Trained Weights Location
-
-The code, docs, and verified parameters are tracked on this branch. The trained artifacts (`f450_optionb_policy.onnx`, `f450_optionb_norm_stats.json`, `checkpoints/`, `tb_logs/`, `training.log`) and rendered rollout videos (`f450_optionb_flight.mp4`, `f450_optionb_flight_3m.mp4`) are stored on the lab training server at:
-
-```text
-anand@100.84.68.121:~/workplace/drone_training/F450_RL_OptionB/
-```
-
-They are not committed here because that server is currently unreachable.
 
 ## Repository Layout
 
