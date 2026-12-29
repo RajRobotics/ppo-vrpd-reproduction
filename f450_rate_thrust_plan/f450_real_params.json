@@ -1,0 +1,154 @@
+{
+  "meta": {
+    "vehicle": "Custom DJI F450 Autonomous Visual Gate Navigation Drone",
+    "date_verified": "2026-12-20",
+    "fc_params_file": "fc_params.json",
+    "fc_param_count": 916,
+    "frame_description": "F450 X-frame (black + white front arms, 2 red rear arms), 4x tall 3D-printed landing legs, bottom 3D-printed battery tray, Bitcraze Flow deck v2 underneath tray, front dual-IMX219 stereo camera housing, Raspberry Pi middle deck, Pixhawk + FS-iA6B top deck, POWER MODULE RRC V1.2 inline on XT60",
+    "notes": [
+      "All 4 motors visually and user-confirmed as identical A2212/13T 1000KV.",
+      "Total mass confirmed by user as 1.413 kg (1058 g without battery + 355 g battery).",
+      "MOT_THST_HOVER = 0.6801 is learned by ArduPilot (MOT_HOVER_LEARN=2) with BATT_MONITOR=0; ideal quadParams model predicts delta_hover = 0.4257 at Efull = 12.165 V due to unmodeled real-world ESC/wire/prop-flex/voltage-sag losses.",
+      "Power Module RRC V1.2 is physically present and powering the Pixhawk, but BATT_MONITOR=0 and MOT_BAT_VOLT_MAX/MIN=0 (disabled in FC parameters)."
+    ]
+  },
+  "mass_and_inertia": {
+    "m_drone_no_battery_kg": { "value": 1.058, "source": "measured_scale", "notes": "Acrylic sheet tared; Flow v2, stereo cam, RPi, Pixhawk, legs, and 4x 1045 props mounted." },
+    "m_battery_kg": { "value": 0.355, "source": "measured_scale", "notes": "Pro-Range 5200mAh 3S 40C LiPo (spec weight 360 g)." },
+    "m_total_kg": { "value": 1.413, "source": "derived", "formula": "1.058 + 0.355" },
+    "g_m_s2": { "value": 9.81, "source": "constant" },
+    "cog_offset_from_bottom_plate_m": {
+      "value": [0.0044, 0.0006, -0.0061],
+      "frame": "body NED (+X forward toward stereo cam, +Y right, +Z down)",
+      "source": "estimated_from_photos"
+    },
+    "Jb_kg_m2": {
+      "diag": [0.018, 0.019, 0.031],
+      "full_est": [
+        [0.01783, 0.0, -0.00001],
+        [0.0, 0.01885, 0.00003],
+        [-0.00001, 0.00003, 0.03108]
+      ],
+      "sensitivity_range_diag": {
+        "Ixx": [0.0155, 0.0192],
+        "Iyy": [0.0166, 0.0202],
+        "Izz": [0.0277, 0.0329]
+      },
+      "source": "estimated_from_photos_parallel_axis",
+      "notes": "Computed across all visible components scaled to exact 1.413 kg total mass; off-diagonal terms < 0.2% of diagonal."
+    },
+    "JR_kg_m2": {
+      "value": 4.0e-5,
+      "range": [3.5e-5, 6.0e-5],
+      "source": "estimated_from_geometry",
+      "notes": "A2212 rotor bell (~24 g, r=13.5 mm -> 4.37e-6) + 1045 prop (~12 g, D=0.254 m, tapered ~0.55x uniform rod -> 3.55e-5)."
+    }
+  },
+  "geometry": {
+    "frame_class": 1,
+    "frame_type": 1,
+    "frame_name": "Quad X",
+    "arm_m": { "value": 0.225, "source": "frame_spec_f450", "notes": "450 mm diagonal motor-to-motor" },
+    "motor_azimuth_deg": [45, 225, 315, 135],
+    "motor_spin_dir": [1, 1, -1, -1],
+    "thrust_axis_body": [0, 0, -1],
+    "notes": "Standard PX4/model convention: M1 front-right (CCW), M2 rear-left (CCW), M3 front-left (CW), M4 rear-right (CW). Verify physical motor spin order against ArduPilot Quad-X numbering when porting."
+  },
+  "motor_and_esc": {
+    "motor_model": "A2212/13T 1000KV",
+    "motor_count": 4,
+    "all_identical_confirmed": true,
+    "esc_model": "SimonK 30A",
+    "kV_rpm_per_v": { "value": 1000.0, "source": "motor_label" },
+    "kT_Nm_per_A": { "value": 0.0095493, "source": "derived", "formula": "30 / (pi * 1000)" },
+    "ke_V_per_rad_s": { "value": 0.0095493, "source": "derived", "formula": "kT (ideal BLDC)" },
+    "Rmot_ohm": { "value": 0.090, "source": "datasheet", "notes": "Standard A2212/13T 1000KV internal resistance (90 mOhm). Real effective resistance incl. ESC/wiring is higher." },
+    "Lmot_H": { "value": 0.0, "source": "model_assumption", "notes": "Quasi-static armature current assumption in quadDynamics.m" },
+    "I0_no_load_A_at_10V": { "value": 0.50, "source": "datasheet" },
+    "MF_Nm": { "value": 0.004775, "source": "derived", "formula": "kT * I0" },
+    "max_current_A_60s": { "value": 13.0, "source": "datasheet" },
+    "max_power_W": { "value": 150.0, "source": "datasheet" },
+    "poles": { "value": 14, "source": "datasheet" },
+    "motor_mass_g_approx": { "value": 52, "source": "datasheet", "notes": "~50-56 g with mount/collet" },
+    "shaft_diameter_mm": { "value": 3.17, "source": "datasheet" },
+    "datasheet_max_thrust_per_motor_g_3s_1045": { "value": 800, "source": "datasheet" },
+    "tau_mot_s": { "value": 0.0395, "source": "derived", "formula": "JR * Rmot / kT^2" }
+  },
+  "propeller": {
+    "model": "1045",
+    "confirmed_by_user": true,
+    "diameter_in": 10.0,
+    "diameter_m": 0.254,
+    "pitch_in": 4.5,
+    "cT_N_per_rad_s2": { "value": 1.5e-5, "source": "model_default_and_dimensional_check", "notes": "Matches CT=0.116 for D=0.254 m, rho=1.225 kg/m^3." },
+    "cQ_Nm_per_rad_s2": { "value": 2.5e-7, "source": "model_default_and_dimensional_check", "notes": "Matches CP=0.048 for D=0.254 m, rho=1.225 kg/m^3." },
+    "Om_hover_ideal_rad_s": { "value": 480.65, "source": "derived", "formula": "sqrt(m * g / (4 * cT))" },
+    "rpm_hover_ideal": { "value": 4590, "source": "derived" },
+    "delta_hover_ideal_at_Efull": { "value": 0.4257, "source": "derived", "notes": "Using quadParams.m Eq. 3.36 stationary inversion at Efull=12.165 V; real FC MOT_THST_HOVER is 0.6801." }
+  },
+  "battery": {
+    "model": "Pro-Range 5200/3S-40 (lipo.robu.in)",
+    "chemistry": "LiPo",
+    "NS": { "value": 3, "source": "battery_label" },
+    "Q0_Ah": { "value": 5.2, "source": "battery_label" },
+    "Crating": { "value": 40, "source": "battery_label" },
+    "Crating_burst": { "value": 80, "source": "spec_sheet_robu" },
+    "Imax_A": { "value": 208.0, "source": "derived", "formula": "Q0 * Crating" },
+    "dimensions_mm": { "length": 134, "width": 40, "height": 27, "source": "spec_sheet_robu" },
+    "E_nom_label_V": { "value": 11.1, "source": "battery_label" },
+    "E0_V": { "value": 11.4, "source": "derived", "formula": "NS * 3.8" },
+    "Epol_V": { "value": 0.135, "source": "derived", "formula": "NS * 0.045" },
+    "Eexp_V": { "value": 0.90, "source": "derived", "formula": "NS * 0.30" },
+    "Qexp_Ah": { "value": 0.35, "source": "model_default" },
+    "Efull_ocv_V": { "value": 12.165, "source": "derived", "formula": "E0 - Epol + Eexp" },
+    "Rbat_ohm": { "value": 0.018, "range": [0.006, 0.045], "source": "typical_3s_5200_40c_estimate", "notes": "Robu.in states 'IR-matched cells' without a fixed mOhm value; 4-8 mOhm/cell normal -> 18 mOhm midpoint (12-24 mOhm)." },
+    "connector": "XT-60",
+    "balance_plug": "JST-XH",
+    "weight_measured_g": 355,
+    "weight_spec_g": 360
+  },
+  "ardupilot_fc": {
+    "source": "fetched_fc_params.json",
+    "usb_id": "1209:5741 Generic fmuv2",
+    "SCHED_LOOP_RATE_Hz": 400.0,
+    "MOT_PWM_TYPE": 0.0,
+    "MOT_PWM_MIN": 1000.0,
+    "MOT_PWM_MAX": 2000.0,
+    "MOT_SPIN_ARM": 0.10,
+    "MOT_SPIN_MIN": 0.15,
+    "MOT_SPIN_MAX": 0.95,
+    "MOT_SPOOL_TIME_s": 0.5,
+    "MOT_THST_HOVER": 0.6800779104232788,
+    "MOT_THST_EXPO": 0.6499999761581421,
+    "MOT_HOVER_LEARN": 2.0,
+    "MOT_BAT_VOLT_MAX": 0.0,
+    "MOT_BAT_VOLT_MIN": 0.0,
+    "BATT_MONITOR": 0.0,
+    "BATT2_MONITOR": 0.0,
+    "estimated_hover_pwm_us": 1781,
+    "ATC_RAT_RLL": { "P": 0.085, "I": 0.085, "D": 0.0036, "IMAX": 0.5, "FF": 0.0, "FLTD_Hz": 20.0, "FLTT_Hz": 20.0 },
+    "ATC_RAT_PIT": { "P": 0.085, "I": 0.085, "D": 0.0036, "IMAX": 0.5, "FF": 0.0, "FLTD_Hz": 20.0, "FLTT_Hz": 20.0 },
+    "ATC_RAT_YAW": { "P": 0.180, "I": 0.018, "D": 0.0, "IMAX": 0.5, "FF": 0.0, "FLTD_Hz": 20.0, "FLTE_Hz": 2.5, "FLTT_Hz": 20.0 },
+    "ATC_ANG_P": { "RLL": 4.5, "PIT": 4.5, "YAW": 4.5 },
+    "ATC_ANGLE_MAX_deg": 30.0,
+    "ATC_ACC_MAX_deg_s2": { "R": 1100.0, "P": 1100.0, "Y": 270.0 },
+    "ACRO_RP_RATE_deg_s": 360.0,
+    "ACRO_Y_RATE_deg_s": 202.5,
+    "ACRO_RP_EXPO": 0.30,
+    "ACRO_Y_EXPO": 0.0,
+    "PSC_NE": { "POS_P": 1.0, "VEL_P": 2.0, "VEL_I": 1.0, "VEL_D": 0.25 },
+    "PSC_D": { "POS_P": 1.0, "VEL_P": 5.0, "VEL_I": 0.0, "VEL_D": 0.0, "ACC_P": 0.05, "ACC_I": 0.10, "ACC_D": 0.0 },
+    "EK3": { "ENABLE": 1, "FLOW_USE": 1, "SRC1_POSXY": 0, "SRC1_POSZ": 2, "SRC1_VELXY": 5, "SRC1_VELZ": 0, "SRC1_YAW": 1 }
+  },
+  "recommended_domain_randomization": {
+    "m_kg": [1.35, 1.50],
+    "Jb_scale": [0.80, 1.20],
+    "JR_kg_m2": [3.5e-5, 6.0e-5],
+    "Rmot_effective_ohm": [0.09, 0.22],
+    "Rbat_ohm": [0.012, 0.035],
+    "cT_N_per_rad_s2": [1.0e-5, 1.55e-5],
+    "cQ_Nm_per_rad_s2": [1.8e-7, 2.8e-7],
+    "obs_delay_ms": [20, 60],
+    "act_delay_ms": [20, 60]
+  }
+}

@@ -1,0 +1,663 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1.9cm, top=2.0cm, bottom=2.0cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{fancyhdr}
+
+% Color definitions
+\definecolor{primary}{RGB}{16, 44, 87}
+\definecolor{secondary}{RGB}{53, 95, 142}
+\definecolor{accent}{RGB}{218, 65, 103}
+\definecolor{darkgray}{RGB}{40, 40, 40}
+\definecolor{codebg}{RGB}{247, 249, 252}
+\definecolor{codeframe}{RGB}{215, 220, 230}
+
+% Hyperref setup
+\hypersetup{
+    colorlinks=true,
+    linkcolor=secondary,
+    citecolor=secondary,
+    urlcolor=accent,
+    pdftitle={F450 Quadrotor Control Architecture: Comparative Evaluation of Option A vs. Option B},
+    pdfauthor={Antigravity DeepMind Team}
+}
+
+% Page styling
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{secondary}\textbf{F450 Autonomous Drone RL Guidance \& Control Decision Report}}
+\fancyhead[R]{\small\color{gray}Page \thepage}
+\renewcommand{\headrulewidth}{0.5pt}
+
+% Section styling & tighter spacing
+\titleformat{\section}{\color{primary}\Large\bfseries}{\thesection}{0.7em}{}[\titlerule]
+\titleformat{\subsection}{\color{secondary}\large\bfseries}{\thesubsection}{0.7em}{}
+\titleformat{\subsubsection}{\color{darkgray}\normalsize\bfseries}{\thesubsubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{1.3ex plus 0.4ex minus .2ex}{0.6ex plus .2ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus 0.3ex minus .2ex}{0.5ex plus .2ex}
+\titlespacing*{\subsubsection}{0pt}{0.8ex plus 0.2ex minus .2ex}{0.4ex plus .2ex}
+
+% Listings styling
+\lstdefinestyle{pythonstyle}{
+    backgroundcolor=\color{codebg},
+    commentstyle=\color{gray},
+    keywordstyle=\color{secondary}\bfseries,
+    numberstyle=\tiny\color{gray},
+    stringstyle=\color{accent},
+    basicstyle=\ttfamily\scriptsize,
+    lineskip=-0.2pt,
+    breakatwhitespace=false,
+    breaklines=true,
+    captionpos=b,
+    keepspaces=true,
+    numbers=left,
+    numbersep=6pt,
+    showspaces=false,
+    showstringspaces=false,
+    showtabs=false,
+    tabsize=4,
+    frame=single,
+    rulecolor=\color{codeframe},
+    xleftmargin=1.2em,
+    framexleftmargin=1.0em
+}
+\lstset{style=pythonstyle}
+
+% Box styles
+\tcbset{
+    boxrule=0.8pt,
+    arc=3pt,
+    fonttitle=\bfseries,
+    colback=white,
+    colframe=secondary,
+    colbacktitle=secondary!10,
+    coltitle=secondary
+}
+
+\setlist{itemsep=0.25ex, topsep=0.4ex}
+
+\begin{document}
+
+% Title block
+\begin{center}
+    {\color{primary}\LARGE\textbf{Comparative Evaluation of Control Architectures \& Physical Parameters for F450 Quadrotor Guidance}}\\[0.6em]
+    {\color{secondary}\large\textbf{Option A (Hierarchical) vs. Option B (End-to-End Direct Policy) \& Hardware Parameter Replication}}\\[0.5em]
+    {\normalsize\textbf{Antigravity Systems Design} \quad $\vert$ \quad \textbf{Platform: DJI F450 / ArduPilot / Raspberry Pi}}\\[0.2em]
+    {\small\color{gray}Decision Framework, Rotor Identification, Mathematical Formulations, and MAVLink Rate/Thrust Implementation}\\[1.0em]
+\end{center}
+
+\begin{abstract}
+This technical report provides a comprehensive, unbiased engineering evaluation to guide the decision between two architectural paths for commanding body angular rates and collective thrust $[p, q, r, T]$ on an autonomous F450 quadrotor via MAVLink. We rigorously evaluate \textbf{Option A (Hierarchical Cascaded Guidance)}, which retains the pre-trained $[v_x, v_y, v_z]$ reinforcement learning policy and bridges to body rates using an onboard deterministic controller, and \textbf{Option B (End-to-End Direct Policy)}, which retrains the reinforcement learning policy to directly output rates and thrust over an 18-state nonlinear plant. Furthermore, we analyze the configuration file \texttt{quadParams.m} and the airframe CAD meshes to identify the exact rotor and propeller modeled in the simulation (1045 prop, 330 KV motor, 8S LiPo), contrast it with standard physical F450 builds (2212 920KV motors, 3S/4S packs), and provide a step-by-step parameter calibration guide to replicate the physical drone in the simulation. Complete mathematical control laws, a 12-dimensional decision matrix, and production Python scripts interfacing with ArduPilot through MAVLink's \texttt{SET\_ATTITUDE\_TARGET} protocol are provided.
+\end{abstract}
+
+\vspace{0.3em}
+
+\section{Introduction and Problem Statement}
+
+The existing visual gate traversal stack deployed on the custom F450 quadrotor operates in ArduPilot's \texttt{GUIDED} mode, commanding linear velocity setpoints $[v_x, v_y, v_z]$ in the world North-East-Down (NED) frame via the MAVLink message \texttt{SET\_POSITION\_TARGET\_LOCAL\_NED}. While reliable for low-speed hover, velocity setpoint control delegates translational acceleration, attitude alignment, and rate damping to ArduPilot's internal navigation filters (EKF3).
+
+To achieve tighter visual servoing, lower control latency, and direct authority over the vehicle's rotational dynamics, the objective is to command:
+\begin{equation}
+    \mathbf{u}_{\text{cmd}} = \begin{bmatrix} p_{\text{cmd}} \\ q_{\text{cmd}} \\ r_{\text{cmd}} \\ T_{\text{cmd}} \end{bmatrix} = \begin{bmatrix} \text{body roll rate } [\text{rad/s}] \\ \text{body pitch rate } [\text{rad/s}] \\ \text{body yaw rate } [\text{rad/s}] \\ \text{normalized collective thrust } [0, 1] \end{bmatrix}
+\end{equation}
+directly to ArduPilot via MAVLink's \texttt{SET\_ATTITUDE\_TARGET} message.
+
+Two fundamental architectural options exist:
+\begin{itemize}[leftmargin=1.8em]
+    \item \textbf{Option A (Hierarchical Cascaded Conversion)}: The RL policy continues to output velocity setpoints $[v_x, v_y, v_z]$ at $20\,\text{Hz}$, and a fast, deterministic onboard controller (derived from the validated MATLAB model \texttt{quadControlCascade.m}) running on the Raspberry Pi at $50\text{--}100\,\text{Hz}$ translates those velocities into $[p, q, r, T]$.
+    \item \textbf{Option B (End-to-End Direct Policy)}: The Gym environment is upgraded to use the 18-state nonlinear physical equations from \texttt{quadDynamics.m}, the RL action space is expanded to $\mathbb{R}^4$, and a new PPO policy is trained from scratch to directly output $[p, q, r, T]$.
+\end{itemize}
+
+---
+
+\section{Comprehensive Evaluation of Option A (Hierarchical Cascade)}
+
+\subsection{Operational Principle}
+In Option A, the reinforcement learning policy acts strictly as a high-level visual guidance planner. It observes the gate aperture from the stereo camera and determines the optimal 3D velocity vector $[v_x, v_y, v_z]$ to approach and cross the gate. A deterministic downstream controller on the companion computer executes velocity error PID, calculates the required acceleration vector, computes the necessary vehicle tilt quaternion, and executes an attitude P-loop to produce body rate setpoints $[p, q, r]$ and normalized thrust $T$.
+
+\subsection{Key Advantages of Option A}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Zero Retraining Required (Immediate Deployment)}:
+    Option A directly re-uses the existing pre-trained policy (\texttt{f450\_policy.onnx}, trained over 12 million steps across a 4-phase curriculum). There is no training cost, no risk of reward design failure, and no need to reproduce sim-to-real transfer.
+    
+    \item \textbf{Decoupled Separation of Concerns}:
+    Vision-based spatial navigation is separated from physical flight stabilization. The neural network only solves ``where to fly'', while classical control laws guarantee aerodynamic stability. If the vehicle mass or battery pack changes, only the downstream PID gains are tuned; the neural network weights remain 100\% valid.
+
+    \item \textbf{Deterministic Safety Envelopes and Hard Physical Limits}:
+    Because the conversion is governed by explicit mathematics, hard bounds can be placed on tilt angle (e.g., $|\phi|, |\theta| \le 25^\circ$), body rates ($|p|, |q| \le 120^\circ/\text{s}$), and thrust ($0.15 \le T \le 0.85$). Even if stereo vision glitches or outputs spurious coordinates, the vehicle cannot flip upside down.
+
+    \item \textbf{Resilience to Fluctuating Vision Frame Rates}:
+    Stereo depth extraction and inscribed rectangle fitting (\texttt{opening\_realtime\_v2.py}) fluctuate between 15 and 25 FPS. In Option A, the downstream controller runs asynchronously at $100\,\text{Hz}$ on the Raspberry Pi, interpolating guidance commands and utilizing high-rate ($25\text{--}50\,\text{Hz}$) EKF/optical flow telemetry to deliver smooth rate targets to the Pixhawk.
+
+    \item \textbf{High Explainability and Deterministic Debugging}:
+    Every intermediate control state (velocity error, requested acceleration, desired tilt, integrator accumulator) has concrete physical units ($\text{m/s}, \text{m/s}^2, \text{rad}, \text{rad/s}$). Telemetry logging allows precise fault isolation without neural network interpretability hurdles.
+\end{enumerate}
+
+\subsection{Disadvantages of Option A}
+
+\subsubsection{Immediate Engineering Hazards}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Double-Tuning and Impedance Mismatch}:
+    During training in \texttt{dynamics.py}, the RL agent learned to exploit an idealized 1st-order velocity model ($K_{p,\text{sim}} = 3.0, K_{p,\text{att}} = 10.0$). If the downstream physical controller differs in bandwidth, damping, or phase lag, closed-loop tracking will suffer from limit-cycle hunting around the gate center.
+    
+    \item \textbf{Thrust Calibration and Battery Voltage Sag Sensitivity}:
+    MAVLink \texttt{SET\_ATTITUDE\_TARGET} requires a dimensionless thrust $T \in [0, 1]$. Mapping physical acceleration $a_z$ to throttle requires an accurate hover thrust estimate. As battery voltage drops from $16.8\,\text{V}$ to $14.0\,\text{V}$, maximum thrust drops with $V_{\text{bat}}^2$. Without live voltage compensation, the vehicle droops during forward accelerations.
+
+    \item \textbf{Cumulative Latency Stacking}:
+    Pipeline stages accumulate: Vision ($40\text{--}60\,\text{ms}$) $\to$ Policy ($1\,\text{ms}$) $\to$ Velocity PID ($10\text{--}20\,\text{ms}$) $\to$ UART ($3\,\text{ms}$) $\to$ Rate Loop ($10\text{--}20\,\text{ms}$) $\to$ Motor Lag ($25\,\text{ms}$) $\approx 80\text{--}115\,\text{ms}$. This phase lag restricts maximum stable flight speed through narrow gates.
+
+    \item \textbf{Integrator Windup During Visual Occlusions}:
+    If visual gate detection drops out for several frames, the policy outputs zero velocity. The velocity integrator $\int (\mathbf{v}_{\text{cmd}} - \mathbf{v}) dt$ in the downstream controller winds up, causing abrupt attitude jerks when the gate is re-acquired.
+\end{enumerate}
+
+\subsubsection{Long-Term Ceilings and Technical Debt}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Fundamental Ceiling on Vehicle Agility (Underactuation Enslavement)}:
+    Because attitude is strictly a slave to requested translational acceleration ($\mathbf{z}_{\text{body}} = (-\mathbf{a}_{\text{des}} + \mathbf{g})/\|-\mathbf{a}_{\text{des}} + \mathbf{g}\|$), the vehicle cannot decouple attitude from velocity. It cannot perform high-speed pitch-up aerodynamic braking while keeping its camera on target, nor can it execute knife-edge banking through vertical slits.
+
+    \item \textbf{Artificial Flight Envelope Restrictions}:
+    To ensure universal stability, the downstream controller must impose conservative tilt and rate clamps ($\le 25^\circ, \le 120^\circ/\text{s}$), leaving more than half of the vehicle's dynamic capability ($> 400^\circ/\text{s}$, $T/W > 2.0$) unutilized.
+
+    \item \textbf{Inability to Exploit Aerodynamic Flight Dynamics}:
+    At speeds $> 2.0\,\text{m/s}$, rotor inflow variation, blade flapping, and airframe drag produce complex cross-coupling moments. Option A treats these as unknown disturbances to be rejected by integral action, causing tracking lag.
+
+    \item \textbf{Dual-Stack Maintenance Debt}:
+    Engineering teams must maintain two complete software systems: the deep RL vision pipeline and the classical PID control stack.
+\end{enumerate}
+
+---
+
+\section{Comprehensive Evaluation of Option B (End-to-End Direct Policy)}
+
+\subsection{Operational Principle}
+In Option B, the neural network directly commands the physical control inputs of the vehicle: roll rate $p$, pitch rate $q$, yaw rate $r$, and collective thrust $T$. The policy is trained against the high-fidelity 18-state nonlinear simulator (\texttt{quadDynamics.m}), learning to map visual aperture features, vehicle rotational state, and IMU angular velocities directly to rate setpoints at 50--100 Hz.
+
+\subsection{Key Advantages of Option B}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Maximum Agility and Unconstrained Flight Envelope}:
+    The policy possesses direct authority over the vehicle's angular acceleration and collective thrust. It can discover optimal, aggressive trajectories—such as dynamic banking, inverted maneuvers, knife-edge aperture traversal, and aggressive aerodynamic braking—matching state-of-the-art autonomous racing drones (e.g., ETH Zurich RPG Drone Racing / Swift).
+
+    \item \textbf{Minimal End-to-End Latency (Single-Stage Pipeline)}:
+    Option B completely eliminates the downstream velocity-to-attitude cascaded controller on the companion computer. Sensor inputs map directly to rate commands, cutting 15--30 ms of phase lag out of the guidance loop.
+
+    \item \textbf{Native Exploitation of Aerodynamic Flight Mechanics}:
+    When trained against the 18-state nonlinear plant with blade-element rotor aerodynamics, the policy natively learns to exploit blade flapping, translational lift, and rotor drag for braking and turning, rather than fighting them through integral error accumulators.
+
+    \item \textbf{Unified Single-Stack Architecture}:
+    The entire guidance and flight control stack is contained in a single neural network model. Hardware modifications (such as motor swaps or battery mass changes) can be addressed uniformly during training via domain randomization without manual PID re-tuning.
+\end{enumerate}
+
+\subsection{Disadvantages of Option B}
+
+\subsubsection{Immediate Engineering Hurdles}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Extreme Sensitivity to Camera Frame Rate (The 20 Hz Bottleneck)}:
+    Body rate control requires update rates $\ge 50\,\text{Hz}$ (ideally $100\,\text{Hz}$). If stereo vision only delivers detections at 15--25 FPS, an end-to-end policy running at 20 Hz holds an open-loop angular rate command for 50 ms. At $120^\circ/\text{s}$, a 50 ms delay produces a $6^\circ$ overshoot before the next visual update, causing high-frequency wobbling and divergence. Overcoming this requires complex multi-rate asynchronous networks (e.g., running an IMU-driven rate policy at 100 Hz alongside a 20 Hz visual perception module).
+
+    \item \textbf{Major Simulation Porting Effort}:
+    Training requires porting the entire 18-state ODE derivative model, LiPo battery model, and RK4 integrator from MATLAB (\texttt{quadDynamics.m}) into high-performance Python (NumPy or Numba). Training with the existing simplified \texttt{dynamics.py} would guarantee catastrophic failure on real hardware.
+
+    \item \textbf{High Sim-to-Real Reality Gap (Actuator Mismatch Risk)}:
+    An end-to-end rate policy is intimately coupled to the simulated physical parameters: motor electrical resistance $R_{\text{mot}}$, rotor inertia $J_R$, torque constant $k_T$, and body inertia $\mathbf{J}_b$. Discrepancies between the simulation model and the real airframe readily induce high-frequency oscillations or instability on hardware.
+
+    \item \textbf{Extensive Retraining Overhead and Sample Inefficiency}:
+    The policy must learn both spatial visual navigation and aerodynamic equilibrium simultaneously. Training requires 15--20 million environment steps. Early exploration frequently causes the vehicle to tumble and flip, requiring intricate reward shaping, curriculum staging, and action-smoothing penalties.
+\end{enumerate}
+
+\subsubsection{Long-Term Operational Risks}
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Safety Risks and Lack of Deterministic Envelopes}:
+    Neural networks can produce out-of-distribution outputs when encountering unexpected visual glitches (glare, lens flare, partial frame corruption). A single rogue command outputting maximum roll rate ($300^\circ/\text{s}$) can invert the quadrotor within 100 ms, causing a catastrophic crash before safety monitors can intervene.
+
+    \item \textbf{Complex Action-Smoothing Regularization}:
+    Without aggressive action-rate penalties ($\|\mathbf{a}_t - \mathbf{a}_{t-1}\|^2$), end-to-end policies produce high-frequency bang-bang rate commands that overheat motor ESCs and saturate Pixhawk gyroscopes.
+
+    \item \textbf{Diagnostic Opacity (Black-Box Debugging)}:
+    If the vehicle drifts or wobbles, isolating whether the fault lies in visual perception, orientation state estimation, or policy weight activations requires complex offline latent-space analysis.
+\end{enumerate}
+
+---
+
+\section{Side-by-Side Decision Framework \& Trade-Off Matrix}
+
+\subsection{12-Dimensional Architectural Comparison}
+
+\begin{table}[h!]
+\centering
+\scriptsize
+\begin{tabularx}{\textwidth}{p{3.2cm} X X}
+\toprule
+\textbf{Decision Dimension} & \textbf{Option A: Cascaded Converter} & \textbf{Option B: End-to-End Direct Policy} \\
+\midrule
+\textbf{1. RL Action Space} & $\mathbb{R}^3$: Linear velocity $[v_x, v_y, v_z]\,(\text{m/s})$ & $\mathbb{R}^4$: Rates and thrust $[p, q, r, T]$ \\
+\textbf{2. Retraining Requirement} & \textbf{Zero} (Re-uses pre-trained \texttt{f450\_policy.onnx}) & \textbf{Full Retraining} ($15\text{--}20\text{M}$ steps from scratch) \\
+\textbf{3. Sim-to-Real Plant Model} & Simple 6-DoF Point-Mass (\texttt{dynamics.py}) & 18-State Nonlinear Plant (\texttt{quadDynamics.m}) \\
+\textbf{4. Camera FPS Sensitivity} & \textbf{Low}: Downstream 100 Hz loop bridges frame drops & \textbf{Very High}: 20 Hz vision induces angular rate lag \\
+\textbf{5. Control Delay (Latency)} & Medium ($80\text{--}115\,\text{ms}$ accumulated) & \textbf{Low} ($50\text{--}70\,\text{ms}$ direct) \\
+\textbf{6. Vehicle Agility Ceiling} & Conservative (Tilt $\le 25^\circ$, Rates $\le 120^\circ/\text{s}$) & \textbf{Unconstrained} (Tilt $> 60^\circ$, Rates $> 400^\circ/\text{s}$) \\
+\textbf{7. Attitude Authority} & Enslaved to translational acceleration ($\mathbf{a}_{\text{des}}$) & \textbf{Independent}: Fully decoupled attitude control \\
+\textbf{8. Deterministic Safety} & \textbf{Guaranteed}: Hard programmatic bounds on tilt/rates & Poor: Black-box network can output extreme rates \\
+\textbf{9. Sim-to-Real Transfer Risk} & \textbf{Low}: Stability guaranteed by classical feedback & High: Vulnerable to motor lag \& inertia mismatch \\
+\textbf{10. Diagnostic Simplicity} & \textbf{High}: Explicit physical states ($a_{\text{sp}}, \mathbf{q}_e, \mathbf{i}_{\text{vel}}$) & Low: Black-box policy weights \\
+\textbf{11. Implementation Effort} & \textbf{Low}: Standalone Python script on Raspberry Pi & High: Plant porting, Gym rewrite, PPO training \\
+\textbf{12. Time to First Flight} & \textbf{Immediate (1--2 days bench \& flight)} & \textbf{1--2 weeks (Porting, training, tuning)} \\
+\bottomrule
+\end{tabularx}
+\caption{Comprehensive 12-dimensional decision matrix comparing Option A and Option B.}
+\end{table}
+
+\subsection{Engineering Decision Matrix: When to Choose Which Option}
+
+\begin{tcolorbox}[title=Decision Heuristic: Choose Option A If:]
+\begin{itemize}[leftmargin=1.5em]
+    \item Your mission goal is robust visual gate traversal at moderate speeds ($0.5\text{--}1.5\,\text{m/s}$).
+    \item You want immediate flight testing without spending 1--2 weeks porting dynamics and retraining neural networks.
+    \item Your stereo camera frame rate is constrained to 15--25 FPS.
+    \item Deterministic safety envelopes and airframe survivability are strict requirements.
+\end{itemize}
+\end{tcolorbox}
+
+\begin{tcolorbox}[title=Decision Heuristic: Choose Option B If:]
+\begin{itemize}[leftmargin=1.5em]
+    \item You require maximum racing agility ($> 3.0\,\text{m/s}$ gate traversal, dynamic banking, knife-edge passes).
+    \item You are willing to port the complete 18-state MATLAB simulation to Python and run full PPO training.
+    \item You can implement an asynchronous architecture (e.g., 100 Hz IMU state policy fed by a 20 Hz vision encoder).
+    \item You want to eliminate classical PID tuning across future hardware iterations.
+\end{itemize}
+\end{tcolorbox}
+
+---
+
+\section{Detailed Mathematical Formulations}
+
+\subsection{Option A: Cascaded Velocity-to-Rate Control Laws}
+
+The downstream bridge controller translates requested velocities $\mathbf{v}_{\text{cmd}} = [v_x^*, v_y^*, v_z^*]^\top$ into $[p, q, r, T]$ using the algorithms in \texttt{quadControlCascade.m}.
+
+\subsubsection{1. Velocity Error and Acceleration Setpoint}
+Given current EKF velocity $\mathbf{v}$ and filtered velocity derivative $\dot{\mathbf{v}}$, the requested acceleration $\mathbf{a}_{\text{sp}}$ in NED coordinates is:
+\begin{align}
+    \mathbf{e}_v(t) &= \mathbf{v}_{\text{cmd}}(t) - \mathbf{v}(t) \\
+    \mathbf{a}_{\text{sp}}(t) &= K_{p,\text{vel}} \mathbf{e}_v(t) + \mathbf{i}_{\text{vel}}(t) - K_{d,\text{vel}} \dot{\mathbf{v}}(t) \\
+    \mathbf{i}_{\text{vel}}(t + \Delta t) &= \text{clamp}\Big( \mathbf{i}_{\text{vel}}(t) + K_{i,\text{vel}} \mathbf{e}_v(t) \Delta t, \, -\mathbf{a}_{\text{int,max}}, \, \mathbf{a}_{\text{int,max}} \Big)
+\end{align}
+where $K_{p,\text{vel}} = \text{diag}(2.5, 2.5, 4.0)$, $K_{i,\text{vel}} = \text{diag}(0.4, 0.4, 2.0)$, and $K_{d,\text{vel}} = \text{diag}(0.2, 0.2, 0.0)$.
+
+\subsubsection{2. Acceleration-to-Attitude and Collective Thrust Bridge}
+In NED, gravity acts along $+Z$: $\mathbf{g} = [0, 0, g]^\top$ with $g = 9.81\,\text{m/s}^2$. Total requested acceleration and normalized thrust are:
+\begin{align}
+    \mathbf{a}_{\text{total}} &= \mathbf{a}_{\text{sp}} - \begin{bmatrix} 0 \\ 0 \\ g \end{bmatrix} \\
+    \mathbf{z}_{b,\text{des}} &= \frac{-\mathbf{a}_{\text{total}}}{\|\mathbf{a}_{\text{total}}\|} \\
+    T_{\text{norm}} &= \text{clamp}\left( \frac{\|\mathbf{a}_{\text{total}}\|}{g} \cdot T_{\text{hover}} \cdot \frac{V_{\text{nom}}}{V_{\text{bat}}}, \, 0.10, \, 0.90 \right)
+\end{align}
+
+\subsubsection{3. Shortest-Arc Tilt Quaternion and Yaw Integration}
+Let $\hat{\mathbf{z}}_0 = [0, 0, -1]^\top$ represent the level upward thrust axis in NED. The rotation aligning $\hat{\mathbf{z}}_0$ to $-\mathbf{z}_{b,\text{des}}$ is given by the shortest-arc quaternion $\mathbf{q}_{\text{tilt}}$:
+\begin{align}
+    \mathbf{v}_{\text{cross}} &= \hat{\mathbf{z}}_0 \times (-\mathbf{z}_{b,\text{des}}), \quad c_{\text{dot}} = \hat{\mathbf{z}}_0 \cdot (-\mathbf{z}_{b,\text{des}}) \\
+    \mathbf{q}_{\text{tilt}} &= \left[ \sqrt{2(1 + c_{\text{dot}})}, \, \frac{\mathbf{v}_{\text{cross}}^\top}{\sqrt{2(1 + c_{\text{dot}})}} \right]^\top \Big/ \left\| \left[ \sqrt{2(1 + c_{\text{dot}})}, \, \frac{\mathbf{v}_{\text{cross}}^\top}{\sqrt{2(1 + c_{\text{dot}})}} \right] \right\|
+\end{align}
+Combined with the desired gate-perpendicular yaw angle $\psi_{\text{sp}}$:
+\begin{equation}
+    \mathbf{q}_{\text{des}} = \mathbf{q}_{\text{tilt}} \otimes \left[ \cos(\psi_{\text{sp}}/2), \, 0, \, 0, \, \sin(\psi_{\text{sp}}/2) \right]^\top
+\end{equation}
+
+\subsubsection{4. Attitude Error to Body Rate Setpoints}
+Using the conjugate error quaternion $\mathbf{q}_e = \mathbf{q}^{-1} \otimes \mathbf{q}_{\text{des}}$:
+\begin{equation}
+    \begin{bmatrix} p_{\text{sp}} \\ q_{\text{sp}} \\ r_{\text{sp}} \end{bmatrix} = \text{clamp}\left( 2 \cdot \text{sgn}(q_{e,0}) \cdot K_{p,\text{att}} \odot \mathbf{q}_{e,v}, \, -\boldsymbol{\omega}_{\text{max}}, \, \boldsymbol{\omega}_{\text{max}} \right)
+\end{equation}
+where $K_{p,\text{att}} = [6.5, 6.5, 2.8]^\top$ and $\boldsymbol{\omega}_{\text{max}} = [220^\circ/\text{s}, 220^\circ/\text{s}, 200^\circ/\text{s}]^\top$.
+
+---
+
+\subsection{Option B: 18-State Nonlinear Plant Dynamics (Stephan 2025)}
+
+Option B trains the policy directly over the 18-state nonlinear plant from \texttt{quadDynamics.m}.
+
+\subsubsection{1. State Vector and Equations of Motion}
+The state vector $\mathbf{x} \in \mathbb{R}^{18}$ consists of:
+\begin{equation}
+    \mathbf{x} = \big[\, \Omega_1, \Omega_2, \Omega_3, \Omega_4,\; \mathbf{q}^\top,\; \boldsymbol{\omega}^\top,\; \mathbf{v}_g^\top,\; \mathbf{r}_g^\top,\; Q_{\text{bat}} \,\big]^\top
+\end{equation}
+
+\paragraph{A. Rotor Propulsion Dynamics:}
+\begin{align}
+    I_{\text{mot},i} &= \max\left( \frac{E_{\text{bat}} \delta_i - k_e \Omega_i}{R_{\text{mot}}}, \, 0 \right) \\
+    M_{R,i} &= k_T I_{\text{mot},i} \\
+    J_R \dot{\Omega}_i &= M_{R,i} - M_F - c_Q \Omega_i^2
+\end{align}
+where $k_T = 0.02894\,\text{Nm/A}$, $R_{\text{mot}} = 0.08\,\Omega$, $J_R = 6 \times 10^{-5}\,\text{kg}\cdot\text{m}^2$, and $c_Q = 2.5 \times 10^{-7}$.
+
+\paragraph{B. LiPo Battery Discharge and Internal Resistance Sag:}
+\begin{align}
+    I_\Sigma &= \sum_{i=1}^4 \delta_i I_{\text{mot},i} \\
+    \hat{E}(Q) &= E_0 - E_{\text{pol}} \frac{Q_0}{Q_{\text{bat}}} + E_{\text{exp}} \exp\left( -\frac{Q_0 - Q_{\text{bat}}}{Q_{\text{exp}}} \right) \\
+    E_{\text{bat}} &= \hat{E}(Q) - R_{\text{bat}} I_\Sigma \\
+    \dot{Q}_{\text{bat}} &= -\frac{I_\Sigma}{3600} \quad [\text{Ah/s}]
+\end{align}
+
+\paragraph{C. Rotational Rigid-Body Dynamics with Gyroscopic Precession:}
+\begin{equation}
+    \mathbf{J}_b \dot{\boldsymbol{\omega}} = \boldsymbol{\tau}_{\text{aero}} - \boldsymbol{\omega} \times (\mathbf{J}_b \boldsymbol{\omega} + \mathbf{h}_R)
+\end{equation}
+where $\mathbf{h}_R = \sum_{i=1}^4 \theta_i J_R \Omega_i [0, 0, 1]^\top$, and body inertia $\mathbf{J}_b = \text{diag}(0.02, 0.02, 0.04)\,\text{kg}\cdot\text{m}^2$.
+
+\paragraph{D. Translational Kinematics and Dynamics:}
+\begin{align}
+    \dot{\mathbf{q}} &= \frac{1}{2} \boldsymbol{\Theta}(\mathbf{q}) \boldsymbol{\omega} = \frac{1}{2} \begin{bmatrix} -\mathbf{q}_v^\top \\ q_0 \mathbf{I}_3 + [\mathbf{q}_v]_\times \end{bmatrix} \boldsymbol{\omega} \\
+    m \dot{\mathbf{v}}_g &= \mathbf{R}(\mathbf{q}) \mathbf{F}_{\Sigma} + m \mathbf{g} - c_d \mathbf{v}_g \\
+    \dot{\mathbf{r}}_g &= \mathbf{v}_g
+\end{align}
+where $\mathbf{F}_\Sigma = \sum_{i=1}^4 [0, 0, -c_T \Omega_i^2]^\top$, $c_T = 1.5 \times 10^{-5}$, and $m = 1.5\,\text{kg}$. The 18 states are integrated at $1000\,\text{Hz}$ using classical Runge-Kutta 4th Order (RK4).
+
+\subsubsection{2. Action-Smoothing Reward Regularization}
+To prevent violent oscillations and guarantee safe sim-to-real transfer:
+\begin{equation}
+    \mathcal{R}_t = r_{\text{progress}} + r_{\text{align}} + r_{\text{center}} + r_{\text{pass}} - \lambda_\omega \|\boldsymbol{\omega}\|^2 - \lambda_a \|\mathbf{a}_t - \mathbf{a}_{t-1}\|^2 - \lambda_{\text{tilt}} (1 - \hat{\mathbf{z}}_b \cdot \hat{\mathbf{z}}_w) - r_{\text{crash}}
+\end{equation}
+where $\lambda_\omega = 0.005$, $\lambda_a = 0.02$, and $\lambda_{\text{tilt}} = 0.5$.
+
+---
+
+\section{Physical Parameter Identification \& Hardware Replication Guide}
+
+To accurately model the physical F450 quadrotor in simulation or to configure the downstream cascade controller, the parameters file \texttt{quadParams.m} must be understood and calibrated to the physical hardware.
+
+\subsection{Identification of the Rotor and Model Plant}
+
+\subsubsection{1. Propeller Identification from CAD Geometry}
+Inspecting the binary mesh file \texttt{stl/MotorPropCW.STL} reveals:
+\begin{itemize}[leftmargin=1.5em]
+    \item Maximum radial distance from hub center to blade tip: $R = 126.80\,\text{mm}$.
+    \item Total tip-to-tip rotor diameter: $D = 2 \times 126.80 = 253.60\,\text{mm} = \mathbf{9.98\,\text{inches}}$.
+    \item Blade pitch angle: $\approx 4.5\,\text{inches/rev}$.
+\end{itemize}
+This conclusively identifies the modeled propeller as a standard \textbf{1045 multicopter propeller} (10-inch diameter, 4.5-inch pitch).
+
+In \texttt{quadParams.m}, the corresponding aerodynamic constants are:
+\begin{align}
+    c_T &= 1.5 \times 10^{-5}\,\text{N}/(\text{rad/s})^2 \quad \implies \quad T = c_T \cdot \Omega^2 \\
+    c_Q &= 2.5 \times 10^{-7}\,\text{Nm}/(\text{rad/s})^2 \quad \implies \quad Q = c_Q \cdot \Omega^2
+\end{align}
+For an all-up mass of $m = 1.5\,\text{kg}$, the steady-state hover rotor speed is:
+\begin{equation}
+    \Omega_{\text{hover}} = \sqrt{\frac{m \cdot g}{4 \cdot c_T}} = \sqrt{\frac{1.5 \times 9.81}{4 \times 1.5 \times 10^{-5}}} \approx 495.2\,\text{rad/s} \approx \mathbf{4,730\,\text{RPM}}
+\end{equation}
+
+\subsubsection{2. Motor \& Battery Setup in \texttt{quadParams.m} vs. Physical F450 Reality}
+An inspection of \texttt{quadParams.m} reveals that the baseline simulation was parameterized around an \textbf{industrial benchmark multicopter} rather than a hobby-grade DIY F450:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{Model Motor}: Torque constant $k_T = 0.02894\,\text{Nm/A}$. From BLDC motor relations:
+    \begin{equation}
+        k_V = \frac{30}{\pi \cdot k_T} \approx \frac{9.5493}{0.02894} \approx \mathbf{330\,\text{RPM/V}}
+    \end{equation}
+    \item \textbf{Model Battery}: An \textbf{8S LiPo pack} ($NS = 8$, nominal voltage $E_0 = 8 \times 3.8\,\text{V} = \mathbf{30.4\,\text{V}}$, capacity $5.0\,\text{Ah}$).
+\end{itemize}
+
+\begin{tcolorbox}[title=Critical Discrepancy with Real F450 Hardware]
+Physical custom F450 quadrotors (as documented in \texttt{F450\_SYSTEM\_SUMMARY.md}) almost universally operate on:
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{3S ($11.1\,\text{V}$ nominal, $12.6\,\text{V}$ peak)} or \textbf{4S ($14.8\,\text{V}$ nominal, $16.8\,\text{V}$ peak)} LiPo batteries.
+    \item \textbf{2212 Outrunner Motors rated at 920--1000 KV} (e.g., DJI 2212 920KV or Sunnysky 2212 980KV).
+    \item \textbf{9450 (9.4" $\times$ 5.0") or 1045 (10" $\times$ 4.5")} self-locking propellers.
+\end{itemize}
+\textbf{Why the speeds align}: The model's $8\text{S} \times 330\text{ KV} \approx 10,030\,\text{RPM}$ no-load speed closely matches a real $3\text{S} \times 920\text{ KV} \approx 10,210\,\text{RPM}$ physical setup. However, the electrical parameters ($k_T, R_{\text{mot}}, V_{\text{bat}}$) differ substantially and must be updated to avoid massive hover throttle prediction errors!
+\end{tcolorbox}
+
+---
+
+\subsection{Parameter Replication Matrix for Your Physical Drone}
+
+To replicate your physical F450 drone in \texttt{quadParams.m} (or your Python simulation), check and update the parameters in Table~\ref{tab:params_replication}.
+
+\begin{table}[h!]
+\centering
+\scriptsize
+\begin{tabularx}{\textwidth}{l l l l X}
+\toprule
+\textbf{Parameter} & \textbf{Model Default} & \textbf{Physical 3S Build} & \textbf{Physical 4S Build} & \textbf{Physical Formula / Source} \\
+\midrule
+\texttt{P.m} & $1.5\,\text{kg}$ & $1.15\text{--}1.35\,\text{kg}$ & $1.25\text{--}1.45\,\text{kg}$ & Measured on digital scale (all-up weight) \\
+\texttt{P.arm} & $0.225\,\text{m}$ & $0.225\,\text{m}$ & $0.225\,\text{m}$ & $450\,\text{mm}$ diagonal $\implies r = 0.450 / 2$ \\
+\texttt{P.Jb} & $\text{diag}(0.02, 0.02, 0.04)$ & $\text{diag}(.015, .015, .028)$ & $\text{diag}(.017, .017, .032)$ & Bifilar pendulum / CAD inertia ($\text{kg}\cdot\text{m}^2$) \\
+\texttt{P.kT} & $0.02894\,\text{Nm/A}$ & $\mathbf{0.01038\,\text{Nm/A}}$ & $\mathbf{0.01038\,\text{Nm/A}}$ & $k_T = 9.5493 / k_V$ (for $920\,\text{KV}$) \\
+\texttt{P.ke} & $0.02894$ & $\mathbf{0.01038}$ & $\mathbf{0.01038}$ & $k_e = k_T$ for BLDC motors ($\text{V}/(\text{rad/s})$) \\
+\texttt{P.Rmot} & $0.08\,\Omega$ & $0.14\text{--}0.18\,\Omega$ & $0.14\text{--}0.18\,\Omega$ & Phase-to-phase winding resistance \\
+\texttt{P.JR} & $6.0 \times 10^{-5}$ & $4.8 \times 10^{-5}\,\text{kg}\cdot\text{m}^2$ & $4.8 \times 10^{-5}\,\text{kg}\cdot\text{m}^2$ & Rotor bell + 1045 prop inertia \\
+\texttt{P.cT} (1045) & $1.5 \times 10^{-5}$ & $1.5 \times 10^{-5}$ & $1.5 \times 10^{-5}$ & Thrust polar: $T = c_T \Omega^2$ \\
+\texttt{P.cT} (9450) & $1.5 \times 10^{-5}$ & $\mathbf{1.15 \times 10^{-5}}$ & $\mathbf{1.15 \times 10^{-5}}$ & Scaled by diameter $(9.4/10)^4 \approx 0.78$ \\
+\texttt{P.cQ} & $2.5 \times 10^{-7}$ & $2.5 \times 10^{-7}$ & $2.5 \times 10^{-7}$ & Drag torque: $Q = c_Q \Omega^2$ \\
+\texttt{P.bat.NS} & $8$ & $\mathbf{3}$ & $\mathbf{4}$ & Series cell count \\
+\texttt{P.bat.Q0} & $5.0\,\text{Ah}$ & $2.2\text{--}3.3\,\text{Ah}$ & $2.2\text{--}4.0\,\text{Ah}$ & Pack capacity rating \\
+\texttt{P.bat.E0} & $30.4\,\text{V}$ & $\mathbf{11.4\,\text{V}}$ & $\mathbf{15.2\,\text{V}}$ & Nominal voltage ($NS \times 3.8\,\text{V}$) \\
+\texttt{P.bat.Epol} & $0.36\,\text{V}$ & $0.135\,\text{V}$ & $0.18\,\text{V}$ & $NS \times 0.045\,\text{V}$ \\
+\texttt{P.bat.Eexp} & $2.40\,\text{V}$ & $0.90\,\text{V}$ & $1.20\,\text{V}$ & $NS \times 0.30\,\text{V}$ \\
+\texttt{P.bat.Rbat} & $0.010\,\Omega$ & $0.018\text{--}0.025\,\Omega$ & $0.015\text{--}0.022\,\Omega$ & Pack internal resistance \\
+\bottomrule
+\end{tabularx}
+\caption{Parameter replication table: Baseline model versus physical 3S and 4S F450 quadrotors.}
+\label{tab:params_replication}
+\end{table}
+
+\subsection{Physical Drone Parameter Calibration Checklist}
+To accurately replicate your physical vehicle:
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Measure All-Up Weight ($m$)}: Place your fully configured drone (frame, motors, Pixhawk, Raspberry Pi, stereo camera, flow deck, and fully charged flight battery) on a digital scale. Record mass in kilograms and update \texttt{P.m}.
+    \item \textbf{Identify Motor $k_V$}: Read the KV rating on the motor bell (e.g., 2212 920KV). Calculate:
+    \begin{equation}
+        \texttt{P.kT} = \frac{9.5493}{k_V}, \quad \texttt{P.ke} = \texttt{P.kT}
+    \end{equation}
+    \item \textbf{Identify Propeller Geometry}:
+    \begin{itemize}
+        \item If using \textbf{1045} propellers: Set \texttt{P.cT = 1.5e-5} and \texttt{P.cQ = 2.5e-7}.
+        \item If using \textbf{9450} propellers: Set \texttt{P.cT = 1.15e-5} and \texttt{P.cQ = 1.9e-7}.
+    \end{itemize}
+    \item \textbf{Set Battery Pack Properties}: Identify cell count ($3\text{S} \implies NS=3$, $4\text{S} \implies NS=4$). Set \texttt{P.bat.NS}, update capacity \texttt{P.bat.Q0} in Ah, and recalculate \texttt{P.bat.E0 = NS * 3.8}.
+\end{enumerate}
+
+---
+
+\section{Software Implementation \& MAVLink Integration}
+
+\subsection{MAVLink Message Specification: \texttt{SET\_ATTITUDE\_TARGET}}
+
+MAVLink message ID \#82 (\texttt{SET\_ATTITUDE\_TARGET}) communicates rates and thrust to ArduCopter.
+
+\begin{tcolorbox}[title=MAVLink \texttt{SET\_ATTITUDE\_TARGET} Bitmask Configuration]
+The field \texttt{type\_mask} is an 8-bit integer determining which inputs ArduPilot tracks:
+\begin{itemize}[leftmargin=1.5em]
+    \item Bit 0 (\texttt{1}): Ignore body roll rate
+    \item Bit 1 (\texttt{2}): Ignore body pitch rate
+    \item Bit 2 (\texttt{4}): Ignore body yaw rate
+    \item Bit 6 (\texttt{64}): \textbf{Ignore attitude quaternion} $\mathbf{q}$
+    \item Bit 7 (\texttt{128}): Ignore collective thrust
+\end{itemize}
+\textbf{Crucial Setting}: To track roll rate, pitch rate, yaw rate, and thrust while ignoring attitude quaternion:
+\begin{equation}
+    \texttt{type\_mask} = \mathbf{64} \quad (\text{binary: } \texttt{0b01000000})
+\end{equation}
+\end{tcolorbox}
+
+\subsection{Option A Implementation: Real-Time Python Bridge Class}
+
+\begin{lstlisting}[language=Python, caption={Production Rate and Thrust Cascade Converter: \texttt{rate\_thrust\_bridge.py}}]
+import numpy as np
+
+class RateThrustCascadeBridge:
+    def __init__(self, mass=1.5, hover_thrust=0.5, vmax_xy=1.5, vmax_z=1.0):
+        self.mass = mass
+        self.g = 9.81
+        self.hover_thrust = hover_thrust
+        self.vmax_xy = vmax_xy
+        self.vmax_z = vmax_z
+
+        # Velocity PID Gains (matching quadControlCascade.m)
+        self.kp_vel = np.array([2.5, 2.5, 4.0])
+        self.ki_vel = np.array([0.4, 0.4, 2.0])
+        self.kd_vel = np.array([0.2, 0.2, 0.0])
+        
+        # Attitude P Gains & Rate Limits
+        self.kp_att = np.array([6.5, 6.5, 2.8])
+        self.rate_max = np.deg2rad([200.0, 200.0, 150.0])
+
+        # Integrator and memory states
+        self.vel_int = np.zeros(3)
+        self.v_prev = np.zeros(3)
+        self.first_run = True
+
+    def reset(self):
+        self.vel_int = np.zeros(3)
+        self.v_prev = np.zeros(3)
+        self.first_run = True
+
+    def compute(self, vel_cmd, vel_curr, quat_curr, dt=0.02, yaw_sp=0.0, vbat=15.2, vbat_nominal=15.2):
+        if self.first_run:
+            self.v_prev = vel_curr.copy()
+            self.first_run = False
+
+        # 1. Clamp velocity setpoints
+        v_sp = vel_cmd.copy()
+        v_sp[0:2] = np.clip(v_sp[0:2], -self.vmax_xy, self.vmax_xy)
+        v_sp[2]   = np.clip(v_sp[2],   -self.vmax_z,  self.vmax_z)
+
+        # 2. Velocity PID -> Acceleration Setpoint
+        vel_err = v_sp - vel_curr
+        vel_dot = (vel_curr - self.v_prev) / max(dt, 1e-4)
+        self.v_prev = vel_curr.copy()
+
+        acc_sp = vel_err * self.kp_vel + self.vel_int - vel_dot * self.kd_vel
+        self.vel_int += vel_err * self.ki_vel * dt
+        self.vel_int[2] = np.clip(self.vel_int[2], -self.g, self.g)
+
+        # 3. Acceleration to Desired Body Z-axis and Thrust
+        total_acc = acc_sp - np.array([0.0, 0.0, self.g])
+        acc_norm = np.linalg.norm(total_acc)
+        body_z_des = np.array([0.0, 0.0, 1.0]) if acc_norm < 1e-4 else -total_acc / acc_norm
+
+        # Normalized collective thrust with voltage compensation
+        raw_thrust = (acc_norm / self.g) * self.hover_thrust
+        thrust_cmd = np.clip(raw_thrust * (vbat_nominal / max(vbat, 10.0)), 0.1, 0.9)
+
+        # 4. Desired Shortest-Arc Tilt Quaternion
+        thrust_dir_des = -body_z_des
+        z_ref = np.array([0.0, 0.0, -1.0])
+        v_cross = np.cross(z_ref, thrust_dir_des)
+        c_dot = np.dot(z_ref, thrust_dir_des)
+        
+        s = np.sqrt(2.0 * max(1.0 + c_dot, 1e-6))
+        q_tilt = np.array([s * 0.5, v_cross[0]/s, v_cross[1]/s, v_cross[2]/s])
+        q_tilt /= np.linalg.norm(q_tilt)
+
+        # Desired heading quaternion
+        cy, sy = np.cos(yaw_sp * 0.5), np.sin(yaw_sp * 0.5)
+        q_yaw = np.array([cy, 0.0, 0.0, sy])
+        
+        # Combined desired attitude: q_des = q_tilt * q_yaw
+        qd = self._quat_mul(q_tilt, q_yaw)
+        qd /= np.linalg.norm(qd)
+
+        # 5. Quaternion Error -> Body Angular Rates
+        q_curr = quat_curr / np.linalg.norm(quat_curr)
+        q_inv = np.array([q_curr[0], -q_curr[1], -q_curr[2], -q_curr[3]])
+        qe = self._quat_mul(q_inv, qd)
+        if qe[0] < 0.0:
+            qe = -qe
+
+        rates = 2.0 * self.kp_att * qe[1:4]
+        rates = np.clip(rates, -self.rate_max, self.rate_max)
+        return rates[0], rates[1], rates[2], float(thrust_cmd)
+
+    def _quat_mul(self, q1, q2):
+        w1, x1, y1, z1 = q1
+        w2, x2, y2, z2 = q2
+        return np.array([
+            w1*w2 - x1*x2 - y1*y2 - z1*z2,
+            w1*x2 + x1*w2 + y1*z2 - z1*y2,
+            w1*y2 - x1*z2 + y1*w2 + z1*x2,
+            w1*z2 + x1*y2 - y1*x2 + z1*w2
+        ])
+\end{lstlisting}
+
+\subsection{MAVLink Dispatch Thread Implementation}
+
+\begin{lstlisting}[language=Python, caption={MAVLink Rate Sender: \texttt{mavlink\_rate\_sender.py}}]
+import time
+from pymavlink import mavutil
+
+def send_attitude_target_rates(master, roll_rate, pitch_rate, yaw_rate, thrust):
+    """
+    Sends SET_ATTITUDE_TARGET (#82) with type_mask=64 (Ignore Attitude Quaternion).
+    Rates in rad/s, thrust in [0.0, 1.0].
+    """
+    type_mask = 64  # Bit 6=1 (ignore attitude); bits 0,1,2,7=0 (rates & thrust active)
+
+    master.mav.set_attitude_target_send(
+        int(time.time() * 1000) & 0xFFFFFFFF,  # time_boot_ms
+        master.target_system,
+        master.target_component,
+        type_mask,
+        [1.0, 0.0, 0.0, 0.0],                 # q: ignored by ArduPilot
+        float(roll_rate),
+        float(pitch_rate),
+        float(yaw_rate),
+        float(thrust)
+    )
+\end{lstlisting}
+
+---
+
+\section{Phased Implementation Roadmap \& Migration Strategy}
+
+\begin{enumerate}[leftmargin=1.8em]
+    \item \textbf{Phase 1: Option A Ground Bench \& Tether Verification (Immediate)}
+    \begin{itemize}[leftmargin=1.5em]
+        \item Deploy \texttt{RateThrustCascadeBridge} on the Raspberry Pi companion computer.
+        \item Tether the F450 with propellers removed. Connect via MAVLink over UART (\texttt{/dev/serial0} @ 921,600 baud).
+        \item Arm in \texttt{GUIDED\_NOGPS} mode. Inject synthetic $[v_x, v_y, v_z]$ requests and verify with a logic analyzer or MAVLink inspector that \texttt{SET\_ATTITUDE\_TARGET} is received at 50 Hz with correct sign parity:
+        \begin{itemize}
+            \item $+v_x$ command $\implies$ negative pitch rate (nose tilts down).
+            \item $+v_y$ command $\implies$ positive roll rate (banks right).
+            \item Steady hover $\implies$ thrust $\approx 0.50$, zero angular rates.
+        \end{itemize}
+    \end{itemize}
+
+    \item \textbf{Phase 2: Option A Visual Flight Evaluation}
+    \begin{itemize}[leftmargin=1.5em]
+        \item Conduct flight tests through the gate aperture at $0.6\,\text{m/s}$.
+        \item Analyze telemetry logs (\texttt{gate\_nav\_telemetry.csv}): monitor cross-track tracking error, velocity rise time, and thrust stability during forward approach.
+    \end{itemize}
+
+    \item \textbf{Phase 3: Python Porting of \texttt{quadDynamics.m} (Preparation for Option B)}
+    \begin{itemize}[leftmargin=1.5em]
+        \item Port the 18-state ODE derivative function and RK4 integrator from \texttt{quadDynamics.m} to a high-speed Python module (\texttt{f450\_rk4\_plant.py}) using NumPy or Numba.
+        \item Port the inner rate loop PID and mixer from \texttt{quadControlCascade.m}.
+    \end{itemize}
+
+    \item \textbf{Phase 4: Option B Retraining and Sim-to-Real Deployment}
+    \begin{itemize}[leftmargin=1.5em]
+        \item Update Gym action space to 4D: $[p, q, r, T]$.
+        \item Retrain using PPO across the 4-phase curriculum (12M steps), incorporating the multi-rate rate loop and domain randomization over mass ($1.0\text{--}1.5\,\text{kg}$), motor resistance, and battery capacity.
+        \item Export final trained policy to ONNX and deploy directly to \texttt{gate\_nav\_flight.py}.
+    \end{itemize}
+\end{enumerate}
+
+---
+
+\section{Conclusion \& Strategic Recommendation}
+
+\begin{enumerate}
+    \item \textbf{For Near-Term Operational Deployment}: \textbf{Choose Option A}. It delivers rate-and-thrust control to the Pixhawk with zero training cost, high safety envelopes, and resilience against fluctuating camera frame rates.
+    \item \textbf{For Long-Term Research and Maximum Agility}: \textbf{Progressively develop Option B}. Port the calibrated 18-state MATLAB plant to Python to establish the infrastructure for state-of-the-art agile drone racing.
+\end{enumerate}
+
+\end{document}
